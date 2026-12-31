@@ -1,219 +1,72 @@
 #!/bin/bash
-#
-# Compile script for SushiKernel
-# Copyright (C) 2024 Akari.
+# SushiKernel - fogos, kernel 6.1 (Image + modulos + dtb + dtbo)
+# Uso: WORKSPACE=~/aya-kernel ./sushi.sh
+set -euo pipefail
 
-set -e
-SECONDS=0
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+WORKSPACE="${WORKSPACE:-$HOME/aya-kernel}"
+JOBS="${JOBS:-$(nproc)}"
+AK3="$SCRIPT_DIR/AnyKernel3"
+ZIPNAME="$SCRIPT_DIR/Sushi-6.1-$(date +%Y%m%d-%H%M)-fogos.zip"
 
-# Toolchain:
-#   CLANG=zyc     -> ZyC Clang 21
-#   CLANG=google  -> Google Clang r563880c
-CLANG="${CLANG:-zyc}"
+mkdir -p "$WORKSPACE"
+cd "$WORKSPACE"
+if [ ! -d .repo ]; then
+    repo init --depth=1 -u https://github.com/AyakaUI-Devices/kernel_manifest.git -b seventeen
+fi
+repo sync -c -j8
+./build/setup.sh
+./build.sh FOGOS --jobs "$JOBS" 2>&1 | tee "$SCRIPT_DIR/moe.log"
 
-case "$CLANG" in
-    zyc)
-        CLANG_VERSION="zyc-clang-21"
-        TC_DIR="$HOME/tc/$CLANG_VERSION"
-        ;;
-    google)
-        CLANG_VERSION="clang-r563880c"
-        TC_DIR="$HOME/tc/$CLANG_VERSION"
-        ;;
-    *)
-        echo "ERROR: Toolchain desconhecida: $CLANG"
-        echo "Use: CLANG=zyc ou CLANG=google"
-        exit 1
-        ;;
-esac
+IMAGE="$WORKSPACE/prebuilt/FOGOS/6.1/Image"
+[ -f "$IMAGE" ] || { echo "ERRO: $IMAGE nao encontrado"; exit 1; }
 
-export PATH="$TC_DIR/bin:$PATH"
+P="$WORKSPACE/prebuilt/FOGOS/6.1"
+rm -rf "$AK3"
+git clone -q --depth=1 -b fogos https://github.com/MoeKernel/AnyKernel3 "$AK3"
+rm -rf "$AK3/.git" "$AK3/modules" "$AK3/vendor_ramdisk"
+rm -f "$AK3/place-modules.sh" "$AK3/no-load.txt" "$AK3/modules-load-recovery.txt"
+cp "$SCRIPT_DIR/anykernel.sh" "$AK3/anykernel.sh"
 
-export ARCH=arm64
-export KBUILD_BUILD_USER=Sushi
-export KBUILD_BUILD_HOST=Kernel
+# nomes provisorios: o anykernel.sh renomeia na hora certa
+cp "$IMAGE" "$AK3/kernel.fogos"
+dtbs=("$P"/dtb/*.dtb)
+[ "${#dtbs[@]}" -eq 1 ] || { echo "ERRO: esperado exatamente 1 dtb"; exit 1; }
+cp "${dtbs[0]}" "$AK3/dtb.fogos"
+cp "$P/dtbo.img" "$AK3/dtbo.img"
 
-export LLVM=1
-export LLVM_IAS=1
-export LLVM_DIR="$TC_DIR/bin"
+STAGE="$(mktemp -d)"
+trap 'rm -rf "$STAGE"' EXIT
 
-AK3_DIR="$HOME/AnyKernel3"
-VARIANT="fogos"
-
-DEFCONFIGS=(
-    vendor/holi-qgki_defconfig
-    vendor/ext_config/lineage_moto-holi.config
-    vendor/ext_config/moto-holi-fogos.config
-    vendor/ext_config/ksu.config
-)
-
-LOG_FILE="moe.log"
-: > "$LOG_FILE"
-
-ARGS="
-ARCH=arm64
-LLVM=1
-LLVM_IAS=1
-"
-
-INCLUDE_DTB=0
-INCLUDE_DTBO=0
-
-usage() {
-    echo "Use: CLANG=zyc|google BUILD=1 ANYKERNEL=1 $0 [--dtb] [--dtbo]" | tee -a "$LOG_FILE"
-    exit 1
+# gera modules.dep/alias/softdep com o prefixo usado no aparelho
+# $1=pasta com .ko  $2=destino  $3=prefixo
+make_modules_dir() {
+    local rel="$STAGE/dep/lib/modules/0"
+    rm -rf "$STAGE/dep"; mkdir -p "$rel" "$2"
+    cp "$1"/*.ko "$rel/"
+    depmod -b "$STAGE/dep" 0
+    cp "$rel"/*.ko "$rel/modules.alias" "$rel/modules.softdep" "$2/"
+    awk -v p="$3/" '{ sub(/:$/, ": "); n = split($0, a, " "); sub(/:$/, "", a[1]);
+        line = p a[1] ":"; for (i = 2; i <= n; i++) line = line " " p a[i]; print line }' \
+        "$rel/modules.dep" > "$2/modules.dep"
 }
 
-while [[ $# -gt 0 ]]; do
-    case "$1" in
-        --dtb)
-            INCLUDE_DTB=1
-            shift
-            ;;
-        --dtbo)
-            INCLUDE_DTBO=1
-            shift
-            ;;
-        *)
-            echo "Argumento desconhecido: $1" | tee -a "$LOG_FILE"
-            usage
-            ;;
-    esac
-done
+# primeiro estagio (vendor_boot)
+make_modules_dir "$P/modules" "$AK3/first_stage" /lib/modules
+# igual a device tree: a mesma lista vale para boot normal e recovery
+cp "$P/modules.load.recovery" "$AK3/first_stage/modules.load"
+cp "$P/modules.load.recovery" "$AK3/first_stage/modules.load.recovery"
 
-setup_toolchain() {
-    if [ -d "${TC_DIR}" ] && [ -x "${TC_DIR}/bin/clang" ]; then
-        echo "${CLANG} Clang found at ${TC_DIR}" | tee -a "$LOG_FILE"
-        return
-    fi
+# vendor_dlkm
+DLKM="$STAGE/vendor_dlkm"
+mkdir -p "$DLKM/etc"
+make_modules_dir "$P/vendor_modules" "$DLKM/lib/modules" /vendor/lib/modules
+cp "$P/modules.load.vendor" "$DLKM/lib/modules/modules.load"
+cp "$P/modules.blocklist" "$DLKM/lib/modules/modules.blocklist"
+echo '/vendor_dlkm(/.*)? u:object_r:vendor_file:s0' > "$STAGE/file_contexts"
+mkfs.erofs -zlz4hc --mount-point=/vendor_dlkm --file-contexts="$STAGE/file_contexts" \
+    --all-root "$AK3/vendor_dlkm.img" "$DLKM"
 
-    echo "${CLANG} Clang not found! Downloading..." | tee -a "$LOG_FILE"
-    mkdir -p "$HOME/tc"
-
-    case "$CLANG" in
-        zyc)
-            git clone --depth=1 -b 21 \
-                https://gitlab.com/clangsantoni/zyc_clang.git \
-                "$TC_DIR"
-
-            echo "ZyC Clang setup completed!" | tee -a "$LOG_FILE"
-            ;;
-        google)
-            mkdir -p "$TC_DIR"
-
-            if ! curl -L \
-                "https://git.codelinaro.org/clo/la/kernel_platform/prebuilts/build-tools/-/archive/android-16.0.0_r4/build-tools-android-16.0.0_r4.tar.gz?path=clang-r563880c" \
-                | tar -xz -C "${TC_DIR}" --strip-components=2 >> "$LOG_FILE" 2>&1; then
-                echo "Google Clang download failed! Aborting..." | tee -a "$LOG_FILE"
-                rm -rf "$TC_DIR"
-                exit 1
-            fi
-
-            echo "Google Clang setup completed!" | tee -a "$LOG_FILE"
-            ;;
-    esac
-}
-
-configure() {
-    echo -e "\nConfiguring for ${DEFCONFIGS[*]} with variant $VARIANT..." | tee -a "$LOG_FILE"
-    mkdir -p out
-    make ${ARGS} O=out "${DEFCONFIGS[@]}" | tee -a "$LOG_FILE"
-    make ${ARGS} O=out olddefconfig | tee -a "$LOG_FILE"
-}
-
-build_image() {
-    make ${ARGS} O=out -j$(nproc) | tee -a "$LOG_FILE"
-
-    if [ ! -e "out/arch/arm64/boot/Image" ]; then
-        echo "ERROR: Image binary not found. Compilation failed!" | tee -a "$LOG_FILE"
-        exit 1
-    fi
-}
-
-build_modules() {
-    echo -e "\nBuilding modules...\n" | tee -a "$LOG_FILE"
-    make ${ARGS} O=out -j$(nproc) modules | tee -a "$LOG_FILE"
-}
-
-modules_install() {
-    rm -rf out/modules_install
-    make ${ARGS} O=out modules_install INSTALL_MOD_PATH=modules_install | tee -a "$LOG_FILE"
-}
-
-make_anykernel() {
-    echo -e "\nZipping up...\n" | tee -a "$LOG_FILE"
-
-    if [ -d "$AK3_DIR" ]; then
-        cp -r $AK3_DIR AnyKernel3
-        git -C AnyKernel3 checkout fogos &> /dev/null
-    else
-        git clone -q https://github.com/MoeKernel/AnyKernel3 -b fogos
-    fi
-
-    PLACE_MODULES="$(pwd)/AnyKernel3/place-modules.sh"
-    chmod +x "$PLACE_MODULES" 2>/dev/null || true
-
-    cp out/.config AnyKernel3/config
-    cp out/arch/arm64/boot/Image AnyKernel3/Image
-
-    if [ "$INCLUDE_DTB" = 1 ]; then
-        if [ -f out/arch/arm64/boot/dtb.img ]; then
-            cp out/arch/arm64/boot/dtb.img AnyKernel3/dtb
-        else
-            echo "WARNING: --dtb passado mas dtb.img não encontrado!" | tee -a "$LOG_FILE"
-        fi
-    fi
-
-    if [ "$INCLUDE_DTBO" = 1 ]; then
-        if [ -f out/arch/arm64/boot/dtbo.img ]; then
-            cp out/arch/arm64/boot/dtbo.img AnyKernel3/dtbo.img
-        else
-            echo "WARNING: --dtbo passado mas dtbo.img não encontrado!" | tee -a "$LOG_FILE"
-        fi
-    fi
-
-    if [ ! -x "$PLACE_MODULES" ]; then
-        echo "ERROR: place-modules.sh não encontrado/executável em $PLACE_MODULES" | tee -a "$LOG_FILE"
-        exit 1
-    fi
-
-    mkdir -p AnyKernel3/modules/vendor/lib/modules
-
-    MODULES_INSTALL_DIR="$(pwd)/out/modules_install/lib/modules"
-
-    (
-        cd AnyKernel3
-        "$PLACE_MODULES" \
-            "$MODULES_INSTALL_DIR"/* \
-            modules/vendor/lib/modules \
-            "/vendor/lib/modules"
-    ) | tee -a "$LOG_FILE"
-
-    find AnyKernel3/modules -name "*.ko" -exec llvm-strip --strip-unneeded -g {} \;
-
-    ZIPNAME="Sushi-$(date '+%Y%m%d-%H%M')-${VARIANT}.zip"
-
-    cd AnyKernel3
-    zip -r9 "../$ZIPNAME" * -x .git README.md *placeholder no-load.txt standard-vendor-load.txt modules-load-recovery.txt place-modules.sh | tee -a "../$LOG_FILE"
-    cd ..
-
-    echo "Zip: $ZIPNAME" | tee -a "$LOG_FILE"
-
-    #[ -f ./go-up ] || (wget https://raw.githubusercontent.com/GustavoMends/go-up/master/go-up && chmod +x go-up)
-    #./go-up "$ZIPNAME"
-
-    rm -rf AnyKernel3
-}
-
-setup_toolchain
-configure
-
-[ "$BUILD" = 1 ] && (build_image && build_modules && modules_install)
-
-[ "$ANYKERNEL" = 1 ] && make_anykernel
-
-echo -e "\nCompleted in $((SECONDS / 60)) minute(s) and $((SECONDS % 60)) second(s)!" | tee -a "$LOG_FILE"
-
-# Build command:
-# BUILD=1 ANYKERNEL=1 ./sushi.sh
-# CLANG=google BUILD=1 ANYKERNEL=1 ./sushi.sh [--dtb] [--dtbo]
+cd "$AK3"
+zip -r9 "$ZIPNAME" . -x README.md '*placeholder'
+echo "Zip: $ZIPNAME"
