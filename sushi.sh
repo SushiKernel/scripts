@@ -33,14 +33,14 @@ IMAGE="$WORKSPACE/prebuilt/MALMO/6.1/Image"
 
 P="$WORKSPACE/prebuilt/MALMO/6.1"
 rm -rf "$AK3"
-git clone -q --depth=1 -b fogos https://github.com/MoeKernel/AnyKernel3 "$AK3"
+git clone -q --depth=1 -b malmo https://github.com/MoeKernel/AnyKernel3 "$AK3"
 rm -rf "$AK3/.git" "$AK3/modules" "$AK3/vendor_ramdisk"
 rm -f "$AK3/place-modules.sh" "$AK3/no-load.txt" "$AK3/modules-load-recovery.txt"
 
 cp "$SCRIPT_DIR/anykernel.sh" "$AK3/anykernel.sh"
 
 # nomes provisorios: o anykernel.sh renomeia na hora certa
-cp "$IMAGE" "$AK3/kernel.fogos"
+cp "$IMAGE" "$AK3/kernel.malmo"
 dtbs=("$P"/dtb/*.dtb)
 [ "${#dtbs[@]}" -eq 1 ] || { echo "ERRO: esperado exatamente 1 dtb"; exit 1; }
 cp "$P/dtbo.img" "$AK3/dtbo.img"
