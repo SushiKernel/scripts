@@ -16,7 +16,17 @@ if [ ! -d .repo ]; then
 fi
 repo sync -c -j8
 ./build/setup.sh
+# BakaSU (root) embutido no kernel
+BAKASU_REF="${BAKASU_REF:-main}"
+(
+    cd development/kernel
+    curl -LSsf https://raw.githubusercontent.com/Baka-SU/BakaSU/main/kernel/setup.sh | bash -s -- "$BAKASU_REF"
+    CFG=arch/arm64/configs/vendor/ext_config/moto-blair-fogos.config
+    grep -qx 'CONFIG_KSU=y' "$CFG" || printf '\nCONFIG_KSU=y\n' >> "$CFG"
+)
 ./build.sh FOGOS --jobs "$JOBS" 2>&1 | tee "$SCRIPT_DIR/moe.log"
+
+grep -qx 'CONFIG_KSU=y' "$WORKSPACE/out/kernel/.config" || { echo "ERRO: build saiu sem CONFIG_KSU"; exit 1; }
 
 IMAGE="$WORKSPACE/prebuilt/FOGOS/6.1/Image"
 [ -f "$IMAGE" ] || { echo "ERRO: $IMAGE nao encontrado"; exit 1; }
@@ -26,7 +36,6 @@ rm -rf "$AK3"
 git clone -q --depth=1 -b fogos https://github.com/MoeKernel/AnyKernel3 "$AK3"
 rm -rf "$AK3/.git" "$AK3/modules" "$AK3/vendor_ramdisk"
 rm -f "$AK3/place-modules.sh" "$AK3/no-load.txt" "$AK3/modules-load-recovery.txt"
-cp "$SCRIPT_DIR/anykernel.sh" "$AK3/anykernel.sh"
 
 # nomes provisorios: o anykernel.sh renomeia na hora certa
 cp "$IMAGE" "$AK3/kernel.fogos"
