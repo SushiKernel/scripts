@@ -41,7 +41,6 @@ rm -f "$AK3/place-modules.sh" "$AK3/no-load.txt" "$AK3/modules-load-recovery.txt
 cp "$IMAGE" "$AK3/kernel.fogos"
 dtbs=("$P"/dtb/*.dtb)
 [ "${#dtbs[@]}" -eq 1 ] || { echo "ERRO: esperado exatamente 1 dtb"; exit 1; }
-cp "${dtbs[0]}" "$AK3/dtb.fogos"
 cp "$P/dtbo.img" "$AK3/dtbo.img"
 
 STAGE="$(mktemp -d)"
@@ -65,6 +64,14 @@ make_modules_dir "$P/modules" "$AK3/first_stage" /lib/modules
 # igual a device tree: a mesma lista vale para boot normal e recovery
 cp "$P/modules.load.recovery" "$AK3/first_stage/modules.load"
 cp "$P/modules.load.recovery" "$AK3/first_stage/modules.load.recovery"
+
+# vendor_boot: parte da imagem original da ROM, preservando o recovery
+VENDOR_BOOT_URL="${VENDOR_BOOT_URL:-https://ayakaui-download-proxy.ayakaui.workers.dev/d/seventeen/fogos/vendor_boot.img}"
+curl -fL --retry 3 -o "$STAGE/vendor_boot.img" "$VENDOR_BOOT_URL"
+sha256sum "$STAGE/vendor_boot.img"
+python3 "$SCRIPT_DIR/repack_vendor_boot.py" "$STAGE/vendor_boot.img" \
+    "$AK3/first_stage" "${dtbs[0]}" "$AK3/vendor_boot.img"
+rm -rf "$AK3/first_stage"
 
 # vendor_dlkm
 DLKM="$STAGE/vendor_dlkm"
