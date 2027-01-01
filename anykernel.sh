@@ -8,7 +8,7 @@ do.modules=0
 do.systemless=0
 do.cleanup=1
 do.cleanuponabort=0
-device.name1=fogos
+device.name1=malmo
 supported.versions=15.0-17.0
 '; }
 
@@ -23,9 +23,10 @@ PATCH_VBMETA_FLAG=auto;
 mv -f $AKHOME/kernel.fogos $AKHOME/Image;
 split_boot;
 
-# vendor_boot ja vem montado pelo CI (com o recovery preservado)
+# vendor_boot ja vem montado pelo CI
 flash_generic vendor_boot;
 flash_generic vendor_dlkm;
+flash_generic system_dlkm;
 flash_generic dtbo;
 
 flash_boot;

@@ -1,5 +1,5 @@
 #!/bin/bash
-# SushiKernel - fogos, kernel 6.1 (Image + modulos + dtb + dtbo)
+# SushiKernel - malmo, kernel 6.1 (Image + modulos + dtb + dtbo)
 # Uso: WORKSPACE=~/aya-kernel ./sushi.sh
 set -euo pipefail
 
@@ -7,7 +7,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 WORKSPACE="${WORKSPACE:-$HOME/aya-kernel}"
 JOBS="${JOBS:-$(nproc)}"
 AK3="$SCRIPT_DIR/AnyKernel3"
-ZIPNAME="$SCRIPT_DIR/Sushi-6.1-$(date +%Y%m%d-%H%M)-fogos.zip"
+ZIPNAME="$SCRIPT_DIR/Sushi-6.1-$(date +%Y%m%d-%H%M)-malmo.zip"
 
 mkdir -p "$WORKSPACE"
 cd "$WORKSPACE"
@@ -21,21 +21,23 @@ BAKASU_REF="${BAKASU_REF:-main}"
 (
     cd development/kernel
     curl -LSsf https://raw.githubusercontent.com/Baka-SU/BakaSU/main/kernel/setup.sh | bash -s -- "$BAKASU_REF"
-    CFG=arch/arm64/configs/vendor/ext_config/moto-blair-fogos.config
+    CFG=arch/arm64/configs/vendor/ext_config/moto-blair-malmo.config
     grep -qx 'CONFIG_KSU=y' "$CFG" || printf '\nCONFIG_KSU=y\n' >> "$CFG"
 )
-./build.sh FOGOS --jobs "$JOBS" 2>&1 | tee "$SCRIPT_DIR/moe.log"
+./build.sh MALMO --jobs "$JOBS" 2>&1 | tee "$SCRIPT_DIR/moe.log"
 
 grep -qx 'CONFIG_KSU=y' "$WORKSPACE/out/kernel/.config" || { echo "ERRO: build saiu sem CONFIG_KSU"; exit 1; }
 
-IMAGE="$WORKSPACE/prebuilt/FOGOS/6.1/Image"
+IMAGE="$WORKSPACE/prebuilt/MALMO/6.1/Image"
 [ -f "$IMAGE" ] || { echo "ERRO: $IMAGE nao encontrado"; exit 1; }
 
-P="$WORKSPACE/prebuilt/FOGOS/6.1"
+P="$WORKSPACE/prebuilt/MALMO/6.1"
 rm -rf "$AK3"
 git clone -q --depth=1 -b fogos https://github.com/MoeKernel/AnyKernel3 "$AK3"
 rm -rf "$AK3/.git" "$AK3/modules" "$AK3/vendor_ramdisk"
 rm -f "$AK3/place-modules.sh" "$AK3/no-load.txt" "$AK3/modules-load-recovery.txt"
+
+cp "$SCRIPT_DIR/anykernel.sh" "$AK3/anykernel.sh"
 
 # nomes provisorios: o anykernel.sh renomeia na hora certa
 cp "$IMAGE" "$AK3/kernel.fogos"
@@ -61,12 +63,12 @@ make_modules_dir() {
 
 # primeiro estagio (vendor_boot)
 make_modules_dir "$P/modules" "$AK3/first_stage" /lib/modules
-# igual a device tree: a mesma lista vale para boot normal e recovery
-cp "$P/modules.load.recovery" "$AK3/first_stage/modules.load"
+cp "$P/modules.load.vendor_boot" "$AK3/first_stage/modules.load"
 cp "$P/modules.load.recovery" "$AK3/first_stage/modules.load.recovery"
+cp "$P/modules.blocklist.recovery" "$AK3/first_stage/modules.blocklist"
 
-# vendor_boot: parte da imagem original da ROM, preservando o recovery
-VENDOR_BOOT_URL="${VENDOR_BOOT_URL:-https://ayakaui-download-proxy.ayakaui.workers.dev/d/seventeen/fogos/vendor_boot.img}"
+# vendor_boot: parte do vendor_boot da ROM instalada no malmo
+: "${VENDOR_BOOT_URL:?defina VENDOR_BOOT_URL com o link do vendor_boot.img da ROM do malmo}"
 curl -fL --retry 3 -o "$STAGE/vendor_boot.img" "$VENDOR_BOOT_URL"
 sha256sum "$STAGE/vendor_boot.img"
 python3 "$SCRIPT_DIR/repack_vendor_boot.py" "$STAGE/vendor_boot.img" \
@@ -82,6 +84,14 @@ cp "$P/modules.blocklist" "$DLKM/lib/modules/modules.blocklist"
 echo '/vendor_dlkm(/.*)? u:object_r:vendor_file:s0' > "$STAGE/file_contexts"
 mkfs.erofs -zlz4hc --mount-point=/vendor_dlkm --file-contexts="$STAGE/file_contexts" \
     --all-root "$AK3/vendor_dlkm.img" "$DLKM"
+
+# system_dlkm (modulos GKI, precisam ser do mesmo build do Image)
+SDLKM="$STAGE/system_dlkm"
+mkdir -p "$SDLKM/lib/modules"
+cp -r "$P/system_dlkm/." "$SDLKM/lib/modules/"
+echo '/system_dlkm(/.*)? u:object_r:system_dlkm_file:s0' > "$STAGE/file_contexts_system"
+mkfs.erofs -zlz4hc --mount-point=/system_dlkm --file-contexts="$STAGE/file_contexts_system" \
+    --all-root "$AK3/system_dlkm.img" "$SDLKM"
 
 cd "$AK3"
 zip -r9 "$ZIPNAME" . -x README.md '*placeholder'

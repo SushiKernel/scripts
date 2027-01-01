@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Troca os modulos e o dtb de um vendor_boot v4, preservando o ramdisk de recovery.
+"""Troca os modulos e o dtb de um vendor_boot v4, preservando os outros ramdisks.
 Uso: repack_vendor_boot.py original.img[.gz] pasta_modulos dtb saida.img
 """
 import gzip, os, struct, subprocess, sys
@@ -57,7 +57,6 @@ def main(src, moddir, dtb_path, out):
         frags.append([e, img[r+off:r+off+size], kind])
     main_frag = [f for f in frags if f[2] == 1]
     assert len(main_frag) == 1, 'ramdisk principal nao identificado'
-    assert any(f[2] == 2 for f in frags), 'imagem sem ramdisk de recovery'
 
     cpio = lz4(main_frag[0][1], '-d')
     new = b''.join(raw for name, raw in entries(cpio) if not name.startswith('lib/modules/'))
