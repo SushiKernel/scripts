@@ -68,7 +68,7 @@ cp "$P/modules.load.recovery" "$AK3/first_stage/modules.load.recovery"
 cp "$P/modules.blocklist.recovery" "$AK3/first_stage/modules.blocklist"
 
 # vendor_boot: parte do vendor_boot da ROM instalada no malmo
-: "${VENDOR_BOOT_URL:?defina VENDOR_BOOT_URL com o link do vendor_boot.img da ROM do malmo}"
+VENDOR_BOOT_URL="${VENDOR_BOOT_URL:-https://ayakaui-download-proxy.ayakaui.workers.dev/d/seventeen/malmo/vendor_boot.img}"
 curl -fL --retry 3 -o "$STAGE/vendor_boot.img" "$VENDOR_BOOT_URL"
 sha256sum "$STAGE/vendor_boot.img"
 python3 "$SCRIPT_DIR/repack_vendor_boot.py" "$STAGE/vendor_boot.img" \
