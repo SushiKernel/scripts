@@ -41,10 +41,10 @@ trap 'rm -rf "$STAGE"' EXIT
 # gera modules.dep/alias/softdep com o prefixo usado no aparelho
 # $1=pasta com .ko  $2=destino  $3=prefixo
 make_modules_dir() {
-    local rel="$STAGE/dep/lib/modules/0"
+    local rel="$STAGE/dep/lib/modules/6.1.0"
     rm -rf "$STAGE/dep"; mkdir -p "$rel" "$2"
     cp "$1"/*.ko "$rel/"
-    depmod -b "$STAGE/dep" 0
+    depmod -b "$STAGE/dep" 6.1.0
     cp "$rel"/*.ko "$rel/modules.alias" "$rel/modules.softdep" "$2/"
     awk -v p="$3/" '{ sub(/:$/, ": "); n = split($0, a, " "); sub(/:$/, "", a[1]);
         line = p a[1] ":"; for (i = 2; i <= n; i++) line = line " " p a[i]; print line }' \
