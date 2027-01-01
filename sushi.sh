@@ -12,7 +12,7 @@ ZIPNAME="$SCRIPT_DIR/Sushi-6.1-$(date +%Y%m%d-%H%M)-fogos.zip"
 mkdir -p "$WORKSPACE"
 cd "$WORKSPACE"
 if [ ! -d .repo ]; then
-    repo init --depth=1 -u https://github.com/AyakaUI-Devices/kernel_manifest.git -b seventeen
+    repo init --depth=1 -u https://github.com/SushiKernel/kernel_manifest.git -b seventeen
 fi
 repo sync -c -j8
 ./build/setup.sh
